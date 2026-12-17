@@ -5,6 +5,7 @@ import { supabase } from "@/lib/supabase"
 interface AuthContextType{
    session: Session | null
    user: User | null
+   profile: any | null
    loading: boolean
    signUp: (email: string, password: string, displayName: string, firstName: string, lastName: string) => Promise<void>
    verifySignUpCode: (email: string, code: string) => Promise<void>
@@ -19,6 +20,7 @@ const AuthContext = createContext<AuthContextType | null>(null)
 export function AuthProvider ({children} : {children: React.ReactNode}) {
    const [session, setSession] = useState<Session | null>(null)
    const [user, setUser] = useState<User | null>(null)
+   const [profile, setProfile] = useState<any | null>(null)
    const [loading, setloading] = useState(true)
    // True while signIn checks the password, so that short-lived session never reaches the app
    const checkingPassword = useRef(false)
@@ -40,6 +42,7 @@ export function AuthProvider ({children} : {children: React.ReactNode}) {
 
             setSession(session)
             setUser(session?.user || null)
+            if(!session) setProfile(null)
             setloading(false)
          }
       )
@@ -50,6 +53,38 @@ export function AuthProvider ({children} : {children: React.ReactNode}) {
       }
    }, [])
 
+   // Load the profile whenever the logged-in user changes (it's cleared on logout above)
+   const userId = user?.id
+
+   useEffect(() => {
+      if(!userId) return
+
+      // Set by the cleanup when the user changes, so a slow request can't overwrite the new user's profile
+      let cancelled = false
+
+      async function getProfile (userId: string) {
+         const {data, error} = await supabase
+            .from("profile")
+            .select("*")
+            .eq("user_id", userId)
+            .single()
+
+         if(cancelled) return
+
+         if(error){
+            console.warn("Couldn't load profile: ", error.message)
+            return
+         }
+
+         setProfile(data)
+      }
+
+      getProfile(userId)
+
+      return () => {
+         cancelled = true
+      }
+   }, [userId])
 
    async function signUp (email: string, password: string, displayName: string, firstName: string, lastName: string) {
       const {data, error} = await supabase.auth.signUp({
@@ -113,11 +148,12 @@ export function AuthProvider ({children} : {children: React.ReactNode}) {
 
    return (
       <AuthContext.Provider 
-         value={{ session, user, loading, signIn, resendSignInCode, signUp, verifySignUpCode, resendSignUpCode, signOut }}>
+         value={{ session, user, profile, loading, signIn, resendSignInCode, signUp, verifySignUpCode, resendSignUpCode, signOut }}>
          {children}
       </AuthContext.Provider>
    )
 }
+
 
 export function useAuth () {
    const context = useContext(AuthContext)
