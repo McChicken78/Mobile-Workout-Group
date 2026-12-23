@@ -3,22 +3,23 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { LinearGradient } from "expo-linear-gradient";
 import { Ionicons } from "@expo/vector-icons";
 import { useAuth } from "@/context/AuthProvider";
+import { useEffect, useState } from "react";
+import { StreakCard, type DayStatus, type WeekDay } from "@/components/home/streakCard";
 
+import { supabase } from "@/lib/supabase";
 import dayjs from "dayjs";
 
+// The week starts on Sunday, matching dayjs's startOf("week")
+const DAY_LABELS = ["S", "M", "T", "W", "T", "F", "S"];
+
+// Shown until this week's workouts load
+const EMPTY_WEEK: WeekDay[] = DAY_LABELS.map((label, i) => ({
+   label,
+   status: "unlogged",
+   isToday: i === dayjs().day(),
+}));
+
 // Placeholder data until the screen is wired up
-type DayStatus = "done" | "rest" | "today" | "upcoming";
-
-const WEEK: { label: string; status: DayStatus }[] = [
-   { label: "M", status: "done" },
-   { label: "T", status: "rest" },
-   { label: "W", status: "done" },
-   { label: "T", status: "today" },
-   { label: "F", status: "upcoming" },
-   { label: "S", status: "upcoming" },
-   { label: "S", status: "upcoming" },
-];
-
 const CREW = [
    { name: "Jordan", lastLogged: "Logged today", streak: 18, color: "#5B8DEF" },
    { name: "Maya", lastLogged: "Logged today", streak: 12, color: "#F2A541" },
@@ -33,37 +34,65 @@ const cardShadow = {
    elevation: 4,
 };
 
-function DayCircle({ status }: { status: DayStatus }) {
-   if (status === "done") {
-      return (
-         <View className="h-9 w-9 items-center justify-center rounded-full bg-white">
-            <Ionicons name="checkmark" size={18} color="#C94358" />
-         </View>
-      );
-   }
-
-   if (status === "rest") {
-      return (
-         <View className="h-9 w-9 items-center justify-center rounded-full bg-white/25">
-            <Text className="text-xs font-bold text-white">R</Text>
-         </View>
-      );
-   }
-
-   if (status === "today") {
-      return <View className="h-9 w-9 rounded-full border-2 border-white" />;
-   }
-
-   return <View className="h-9 w-9 rounded-full bg-white/15" />;
-}
-
 export default function Home() {
    const { profile } = useAuth();
+   const [week, setWeek] = useState<WeekDay[]>(EMPTY_WEEK);
 
    const name = profile?.first_name || profile?.display_name || "";
    const initial = name.charAt(0).toUpperCase();
-   const doneThisWeek = WEEK.filter((day) => day.status === "done").length;
-   const weeklyGoal = profile?.weekly_goal ?? 4;
+   const userId = profile?.user_id;
+
+   useEffect(() => {
+      // Wait for the profile to load before querying
+      if (!userId) return;
+
+      async function initializeData() {
+         const today = dayjs();
+         const sunday = today.startOf("week");
+
+         const { data, error } = await supabase
+            .from("logged_workout")
+            .select("workout_date, type_id")
+            .eq("user_id", userId)
+            .gte("workout_date", sunday.format("YYYY-MM-DD"))
+            .lte("workout_date", today.endOf("week").format("YYYY-MM-DD"));
+
+         if (error) {
+            console.warn("Couldn't load this week's workouts:", error.message);
+            return;
+         }
+         if (data.length > 7){
+            console.warn("Too many entries for this week: ", data.length)
+            return;
+         }
+
+         // One entry per day, Sunday to Saturday
+         const days: WeekDay[] = DAY_LABELS.map((label, i) => {
+            const date = sunday.add(i, "day");
+            const logged = data.find((row) => row.workout_date === date.format("YYYY-MM-DD"));
+
+            let status: DayStatus = "unlogged";
+            if(logged && logged.type_id === 9){
+               status = 'rest'
+            }
+            else if(logged && logged.type_id !== 9){
+               status = 'done'
+            }
+            else if(date.isBefore(dayjs(profile?.create_at), "day")){
+               status = 'invalid'
+            }
+            else{
+               status = 'unlogged'
+            }
+
+            return { label, status, isToday: date.isSame(today, "day") };
+         });
+
+         setWeek(days);
+      }
+
+      initializeData();
+   }, [userId]);
 
    return (
       <SafeAreaView edges={["top"]} className="flex-1 bg-[#FFF5F6]">
@@ -98,54 +127,21 @@ export default function Home() {
                </LinearGradient>
             </View>
 
-            {/* Streak card */}
-            <LinearGradient
-               colors={["#DC5863", "#C94358"]}
-               start={{ x: 0, y: 0 }}
-               end={{ x: 1, y: 1 }}
-               style={{ marginTop: 20, borderRadius: 24, padding: 20, ...cardShadow }}
-            >
-               <View className="flex-row items-center">
-                  <View className="h-14 w-14 items-center justify-center rounded-full bg-white/20">
-                     <Ionicons name="flame" size={26} color="white" />
-                  </View>
-
-                  <View className="ml-4 flex-1">
-                     <Text className="text-4xl font-extrabold text-white">{profile?.streak ?? 0}</Text>
-                     <Text className="-mt-1 text-sm font-semibold text-white/90">day streak</Text>
-                  </View>
-
-                  <View className="rounded-full bg-white/20 px-3 py-1.5">
-                     <Text className="text-xs font-bold text-white">
-                        {doneThisWeek} of {weeklyGoal} this week
-                     </Text>
-                  </View>
-               </View>
-
-               <View className="my-4 h-px bg-white/25" />
-
-               <View className="flex-row justify-between">
-                  {WEEK.map((day, index) => (
-                     <View key={index} className="items-center gap-2">
-                        <Text className="text-xs font-bold text-white/85">{day.label}</Text>
-                        <DayCircle status={day.status} />
-                     </View>
-                  ))}
-               </View>
-            </LinearGradient>
+            <View className="mt-5">
+               <StreakCard streak={profile?.streak ?? 0} weeklyGoal={profile?.weekly_goal ?? 4} week={week} />
+            </View>
 
             {/* Log buttons */}
             <View className="mt-4 flex-row gap-3">
+               <Pressable className="flex-1 items-center justify-center rounded-2xl border border-[#F1D9DC] bg-white py-4">
+                  <Text className="text-base font-semibold text-neutral-600">Rest day</Text>
+               </Pressable>
                <Pressable
                   className="flex-[2] flex-row items-center justify-center gap-2 rounded-2xl bg-[#C94358] py-4"
                   style={cardShadow}
                >
                   <Ionicons name="add" size={22} color="white" />
                   <Text className="text-base font-bold text-white">Log today</Text>
-               </Pressable>
-
-               <Pressable className="flex-1 items-center justify-center rounded-2xl border border-[#F1D9DC] bg-white py-4">
-                  <Text className="text-base font-semibold text-neutral-600">Rest day</Text>
                </Pressable>
             </View>
 

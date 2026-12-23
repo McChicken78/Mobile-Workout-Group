@@ -31,10 +31,8 @@ insert into public.workout_type (id, name) values
 -- ---------------------------------------
 create table public.logged_workout(
     id bigint generated always as identity primary key,
-    user_id uuid not null default auth.uid()
-        references public.profile(user_id) on delete cascade,
-    type_id int not null
-        references public.workout_type(id) on delete restrict,
+    user_id uuid not null default auth.uid() references public.profile(user_id) on delete cascade,
+    type_id int not null references public.workout_type(id) on delete restrict,
     workout_date date not null,
     notes text check (char_length(notes) <= 500),  
     created_at timestamptz not null default now(),
