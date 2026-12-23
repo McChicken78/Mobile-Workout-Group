@@ -5,6 +5,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { useAuth } from "@/context/AuthProvider";
 import { useEffect, useState } from "react";
 import { StreakCard, type DayStatus, type WeekDay } from "@/components/home/streakCard";
+import { Workout } from '@/types/workout';
 
 import { supabase } from "@/lib/supabase";
 import dayjs from "dayjs";
@@ -93,6 +94,10 @@ export default function Home() {
 
       initializeData();
    }, [userId]);
+
+   async function handleLogWorkout(workout: Workout): Promise<void> => {
+      
+   }
 
    return (
       <SafeAreaView edges={["top"]} className="flex-1 bg-[#FFF5F6]">
