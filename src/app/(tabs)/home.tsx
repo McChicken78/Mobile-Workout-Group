@@ -3,9 +3,10 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { LinearGradient } from "expo-linear-gradient";
 import { Ionicons } from "@expo/vector-icons";
 import { useAuth } from "@/context/AuthProvider";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, type ComponentRef } from "react";
 import { StreakCard, type DayStatus, type WeekDay } from "@/components/home/streakCard";
 import { Workout } from '@/types/workout';
+import { RestDayModal } from "@/components/home/restDayModal";
 
 import { supabase } from "@/lib/supabase";
 import dayjs from "dayjs";
@@ -38,6 +39,17 @@ const cardShadow = {
 export default function Home() {
    const { profile } = useAuth();
    const [week, setWeek] = useState<WeekDay[]>(EMPTY_WEEK);
+   const [showRestDay, setShowRestDay] = useState(false);
+   // The log buttons' top edge on screen, so the sheet can slide up to it
+   const buttonsRef = useRef<ComponentRef<typeof View>>(null);
+   const [sheetTop, setSheetTop] = useState<number | undefined>(undefined);
+
+   function openRestDay() {
+      buttonsRef.current?.measureInWindow((_x, y) => {
+         setSheetTop(y);
+         setShowRestDay(true);
+      });
+   }
 
    const name = profile?.first_name || profile?.display_name || "";
    const initial = name.charAt(0).toUpperCase();
@@ -95,8 +107,32 @@ export default function Home() {
       initializeData();
    }, [userId]);
 
-   async function handleLogWorkout(workout: Workout): Promise<void> => {
-      
+   // Already logged a workout or rest day today
+   const todayLogged = week.some((day) => day.isToday && (day.status === "done" || day.status === "rest"));
+
+   async function handleLogWorkout(workout: Workout): Promise<void> {
+      const { error } = await supabase.from("logged_workout").insert(workout);
+
+      if (error) {
+         console.warn("Couldn't log workout:", error.message);
+         return;
+      }
+
+      // Mark today on the streak card without reloading the week
+      const status: DayStatus = workout.type_id === 9 ? "rest" : "done";
+      setWeek((days) => days.map((day) => (day.isToday ? { ...day, status } : day)));
+   }
+
+   async function handleLogRestDay(): Promise<void> {
+      if (!userId) return;
+
+      await handleLogWorkout({
+         user_id: userId,
+         type_id: 9,
+         workout_date: dayjs().format("YYYY-MM-DD"),
+         notes: "",
+      });
+      setShowRestDay(false);
    }
 
    return (
@@ -137,8 +173,12 @@ export default function Home() {
             </View>
 
             {/* Log buttons */}
-            <View className="mt-4 flex-row gap-3">
-               <Pressable className="flex-1 items-center justify-center rounded-2xl border border-[#F1D9DC] bg-white py-4">
+            <View ref={buttonsRef} className="mt-4 flex-row gap-3">
+               <Pressable
+                  onPress={openRestDay}
+                  disabled={todayLogged}
+                  className={`flex-1 items-center justify-center rounded-2xl border border-[#F1D9DC] bg-white py-4 ${todayLogged ? "opacity-50" : ""}`}
+               >
                   <Text className="text-base font-semibold text-neutral-600">Rest day</Text>
                </Pressable>
                <Pressable
@@ -184,6 +224,8 @@ export default function Home() {
                ))}
             </View>
          </ScrollView>
+
+         <RestDayModal visible={showRestDay} onClose={() => setShowRestDay(false)} onConfirm={handleLogRestDay} top={sheetTop} />
       </SafeAreaView>
    );
 }
